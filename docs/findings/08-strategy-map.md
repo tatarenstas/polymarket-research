@@ -20,9 +20,11 @@ has been tested with real money yet. Not investment advice.
 | H5: copy strong wallets | Their trades return +6.4% (t 3.9), but a copy after 60 s returns −3.2% | Rejected as trading, works as a product |
 | NegRisk arbitrage (Σ prices ≠ 1) | Per the literature: $0.29M of real arbitrage over the whole period; profit per conversion fell from $1 to $0.08 | Rejected for a small player (needs speed) |
 | Farming taker-rebate tiers | Fee ≈ 3% of wV, while bonuses are only 0.1–0.5% | Rejected |
-| **Market making with liquidity rewards on prediction markets** | Per the literature, profit goes to makers: maker share is the strongest predictor of PnL (+9 pp per SD); the top 1% of makers account for 84% of maker volume. We only tested selling longshots, not general MM | Untested: **the main gap**; a 72 h paper test started on 18.11 (`09`, section 6) |
+| **Market making with liquidity rewards on prediction markets** | Per the literature, profit goes to makers: maker share is the strongest predictor of PnL (+9 pp per SD); the top 1% of makers account for 84% of maker volume. We only tested selling longshots, not general MM | In paper test: 114 "working" markets since 2026-12-14 (`09`). The first 6.5 h showed one-tick-behind slightly positive and at-touch negative; not yet conclusive |
 | Cross-venue sports hedge (Polymarket vs betting exchanges) | Concept in `concepts/CROSS_VENUE_SPORTS_HEDGING.md`; no data collected | Untested |
 | 5/15-min crypto markets vs Binance | Polymarket prices follow Binance with a ~347 ms lag; a 43-feature model does not beat the market price | Rejected without low-latency infrastructure |
+| Up/Down market making against retail (pre-NEX) | Retail loses ~2.5% to makers but bots take −0.7%; net maker edge ≈ 0. A fair-value maker reacting in 1–5 s loses 2–11% | Rejected pre-NEX; **re-test after NEX** (`14`): the 150/100 ms taker hold protects makers who cancel from CEX feeds |
+| Up/Down taker signals (streaks, TA, model vs market) | Market Brier 0.1637 beats a Binance N(d2) model at 0.1696; streak reversals 52% vs the 52.5% breakeven | Rejected |
 
 ## 2. Polymarket Perps
 
@@ -64,3 +66,7 @@ has been tested with real money yet. Not investment advice.
       opportunity: the literature says profits there concentrate among makers.
 4. **Products (atlas, wallets, scanner)** are feasible regardless of trading, but earning
    from them requires traffic.
+
+> **NEX (2026-12-14):** Polymarket's new engine holds taker orders 150 ms (100 ms from
+> 2026-12-18), retired CLOB `/prices-history`, and publishes fee schedules in gamma. See
+> [`14-nex.md`](14-nex.md) for which rows above need a re-test.

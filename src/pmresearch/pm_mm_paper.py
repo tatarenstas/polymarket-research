@@ -4,10 +4,17 @@ Everything is in YES-token space. A two-sided quote is a YES bid at b plus a NO 
 which the CLOB shows as a YES ask at a, so it needs no inventory. Fills on the YES bid add
 YES shares; fills on the YES ask add NO shares. Matching YES + NO pairs merge into $1.
 
-Live feed facts (checked 2026-11-18 on wss://ws-subscriptions-clob.polymarket.com/ws/market):
+Live feed facts (checked 2026-11-18 on wss://ws-subscriptions-clob.polymarket.com/ws/market,
+re-checked 2026-12-16 after NEX: same event types; `price_change` now also carries `best_bid`,
+`best_ask` and `epoch`, books carry `version: "v2"`):
   * each match is published once, as `last_trade_price` on the taker's token. A NO-token
     trade (taker side, price q) is the YES-space trade (opposite side, 1 - q): `to_yes_trade`.
   * the YES book carries all resting liquidity (NO orders appear mirrored).
+
+NEX (2026-12-14): taker orders are held 150 ms (100 ms from 2026-12-18) while maker cancels
+are immediate. That matters for fast markets (Up/Down); this simulator's default 1 s
+replacement latency and lack of a taker-hold model make it suitable for slow reward markets
+only. `pull()` models an immediate cancel-all (used when the public feed goes stale).
 
 Fill models for our virtual orders (they are not in the real book):
   * "queue": placed behind the whole level at that price. Trades at our price consume the
@@ -15,6 +22,10 @@ Fill models for our virtual orders (they are not in the real book):
     size, applied 1 s after the change so the trade message and the book update can arrive
     in either order. A trade at a worse price than ours (trade-through) fills us fully.
   * "touch": any trade at our price fills us immediately (upper bound on fills).
+  * both models: a book that crosses our price (bids at/above our ask, asks at/below our bid)
+    fills us against that crossing volume, because in reality that order would have matched us.
+Replacements: a cancel/replace takes `latency_s` from the FIRST decision to move; later target
+changes while it is in flight only update the price (they do not restart the clock).
 
 Rewards follow pmresearch.pm_rewards: per sample, share = our Q_min / (our + competitors).
 """
@@ -83,6 +94,7 @@ class Order:
     queue: float
     placed: float
     cap: tuple[float, float] | None = None  # (level size, time of change) pending queue cap
+    crossed: float = 0.0  # crossing book volume already used for fills
 
 
 @dataclass
@@ -127,8 +139,10 @@ class PaperMaker:
             out[ASK] = a
         return out
 
-    def on_book(self, book: Book, p: Params, now: float) -> None:
-        """Schedule replacements when the target moved (after latency)."""
+    def on_book(self, book: Book, p: Params, now: float) -> list[tuple[int, float, float]]:
+        """Fill against a book that crossed our orders, then schedule replacements when the
+        target moved. Returns crossed-book fills as (side, price, shares)."""
+        fills = self.check_cross(book)
         tgt = self.target(book, p)
         for side in (BID, ASK):
             cur = self.orders[side]
@@ -140,10 +154,21 @@ class PaperMaker:
                 self.pending.pop(side, None)
                 continue
             prev = self.pending.get(side)
-            if prev is None or abs((prev[0] or -1) - (want or -1)) > EPS:
-                self.pending[side] = (want, now + self.latency_s)
+            # a cancel/replace is in flight from the first decision: a later change of target
+            # updates the price but must not push the due time back, or a stale order lingers
+            # (and keeps getting picked off) for as long as the book keeps moving
+            self.pending[side] = (want, prev[1] if prev else now + self.latency_s)
+        return fills
 
-    def on_time(self, book: Book, now: float) -> None:
+    def pull(self) -> None:
+        """Cancel both orders at once (NEX cancels are immediate; cancel-all is reliable)."""
+        self.orders = {BID: None, ASK: None}
+        self.pending.clear()
+
+    def on_time(self, book: Book, now: float) -> list[tuple[int, float, float]]:
+        """Apply due replacements and queue caps. Returns fills if a new order lands on a
+        book that already crossed it."""
+        placed = False
         for side, (price, due) in list(self.pending.items()):
             if now + EPS < due:
                 continue
@@ -152,10 +177,35 @@ class PaperMaker:
                 self.orders[side] = None
             else:
                 self.orders[side] = Order(side, price, self.quote_shares, book.size_at(side, price), now)
+                placed = True
         for o in self.orders.values():
             if o and o.cap and now - o.cap[1] >= 1.0:
                 o.queue = min(o.queue, o.cap[0])
                 o.cap = None
+        return self.check_cross(book) if placed else []
+
+    def check_cross(self, book: Book) -> list[tuple[int, float, float]]:
+        """Our orders are virtual, so a real order that would have matched them rests in the
+        book past our price instead. Fill against that crossing volume at our price, once:
+        `o.crossed` remembers how much crossing volume was already used."""
+        out = []
+        for side in (BID, ASK):
+            o = self.orders[side]
+            if o is None or o.size <= EPS:
+                continue
+            if side == ASK:  # resting bids at or above our ask would have lifted us
+                vol = sum(s for p, s in book.bids.items() if p >= o.price - EPS)
+            else:  # resting asks at or below our bid would have hit us
+                vol = sum(s for p, s in book.asks.items() if p <= o.price + EPS)
+            if vol <= EPS:
+                o.crossed = 0.0
+                continue
+            q = min(o.size, vol - o.crossed)
+            if q <= EPS:
+                continue
+            o.crossed += q
+            out += self._fill(side, q)
+        return out
 
     def on_level(self, side: int, price: float, new_size: float, now: float) -> None:
         o = self.orders[side]
@@ -185,6 +235,10 @@ class PaperMaker:
                 return []
             q = min(o.size, size - o.queue)
             o.queue = 0.0
+        return self._fill(side, q)
+
+    def _fill(self, side: int, q: float) -> list[tuple[int, float, float]]:
+        o = self.orders[side]
         o.size -= q
         if side == BID:
             self.cash -= o.price * q

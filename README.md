@@ -7,6 +7,8 @@ real orders; all live tools are read-only on public endpoints. Not investment ad
 
 - Project context: [`POLYMARKET_FOUNDATION.md`](POLYMARKET_FOUNDATION.md)
 - Concepts: [`concepts/`](concepts/)
+- **Polymarket moved to the NEX engine on 2026-12-14: see
+  [`14-nex.md`](docs/findings/14-nex.md) for what changed and which results need a re-test.**
 - **Results: [`docs/findings/`](docs/findings/); start with
   [`08-strategy-map.md`](docs/findings/08-strategy-map.md)** (what works, what doesn't, what is untested)
 - Literature notes (read independently of our hypotheses): [`docs/literature/`](docs/literature/)
@@ -27,12 +29,18 @@ uv run pytest
 | `src/pmresearch/lp_paper.py` | Perps liquidity-reward simulator (maker with delayed Binance hedge) |
 | `src/pmresearch/funding_scan.py` | Perps funding scanner logic |
 | `src/pmresearch/pm_rewards.py` | Prediction-market liquidity-reward scoring (official formula) |
-| `src/pmresearch/pm_mm_paper.py`, `pm_clob.py` | Paper market maker for prediction markets; public CLOB REST helpers |
+| `src/pmresearch/pm_mm_paper.py`, `pm_clob.py` | Paper market maker for prediction markets; public CLOB REST/WS helpers incl. the post-NEX feed staleness gate (`FeedLag`) |
+| `src/pmresearch/pm_fees.py` | Fee schedules (taker fee, maker rebate) read from gamma `feeSchedule` |
 | `research/probes/` | Realism probe: calibration and wallet edge (findings `02`) |
 | `research/backtest/` | Tape builders and H1–H5 backtests, V2 holdout (findings `03`, `04`) |
 | `research/perps_lp/` | Perps: LP paper tests, stage 1, funding snipe, funding scanner (findings `05`–`07`) |
 | `research/pm_mm/` | Prediction-market market making with rewards: reward scan, maker edge, paper test (findings `09`) |
-| `research/nex/` | NEX sandbox (Polygon Amoy) order-lifecycle smoke test; runs only on the allowlisted server |
+| `research/nex/` | NEX: sandbox (Polygon Amoy) order-lifecycle smoke test, feed latency probes (findings `14`) |
+| `research/alerts/` | Telegram alert for BTC Up/Down streaks (instant result from Binance 1 s data) |
+| `research/updown_signals/` | Up/Down taker signal tests (pre-window, in-window, model vs market) |
+| `research/cross_venue/` | Polymarket US vs international Up/Down (findings `13`) |
+| `research/pm_signal/` | Polymarket as a signal for futures and news shocks (findings `11`, `12`) |
+| `research/sports_latency/` | Rust probe for live sports feed latency |
 | `tests/` | Unit tests for the library code |
 
 ## Data

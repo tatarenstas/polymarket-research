@@ -110,8 +110,11 @@ async def main(args) -> None:
         gamma_url=GAMMA, relayer_url=RELAYER, exchange_v3=EXCHANGE_V3, position_manager=POSITION_MANAGER))
     client = await tm.run("client create (auth)", AsyncSecureClient.create(private_key=pk, wallet=eoa, environment=env))
     try:
-        appr = await tm.run("approvals state", client.get_trading_approvals_state())
-        print(f"  approvals: {appr}")
+        try:  # the SDK reads approvals from the data API, which has no sandbox host configured
+            appr = await tm.run("approvals state", client.get_trading_approvals_state())
+            print(f"  approvals: {appr}")
+        except Exception as e:
+            print(f"  approvals state unavailable in sandbox: {str(e)[:100]}")
         bal = await tm.run("pUSD balance/allowance", client.get_balance_allowance(asset_type="COLLATERAL"))
         print(f"  collateral: {bal}")
         if args.setup_approvals:
@@ -123,26 +126,33 @@ async def main(args) -> None:
             print("--check: stopping before any order")
             return
 
-        res = await tm.run("place post-only BUY", client.place_limit_order(
-            asset_id=asset, side="BUY", price=book.tick_size, size=book.min_order_size, post_only=True,
-            builder_code=os.environ.get("BUILDER_CODE") or None))
-        if not getattr(res, "ok", False):
-            raise SystemExit(f"order rejected: {getattr(res, 'message', res)}")
-        oid = res.order_id
-        order = await tm.run("read order back", client.get_order(order_id=oid))
-        print(f"  order status: {order.status}")
-        cx = await tm.run("cancel", client.cancel_order(order_id=oid))
-        print(f"  canceled: {cx.canceled}  not_canceled: {cx.not_canceled}")
+        for k in range(args.cycles):
+            res = await tm.run(f"place post-only BUY #{k + 1}", client.place_limit_order(
+                asset_id=asset, side="BUY", price=book.tick_size, size=book.min_order_size, post_only=True,
+                builder_code=os.environ.get("BUILDER_CODE") or None))
+            if not getattr(res, "ok", False):
+                raise SystemExit(f"order rejected: {getattr(res, 'message', res)}")
+            oid = res.order_id
+            order = await tm.run(f"read order back #{k + 1}", client.get_order(order_id=oid))
+            print(f"  order status: {order.status}")
+            cx = await tm.run(f"cancel #{k + 1}", client.cancel_order(order_id=oid))
+            print(f"  canceled: {cx.canceled}  not_canceled: {cx.not_canceled}")
+            await asyncio.sleep(0.5)
     finally:
         await client.close()
 
     print("\nlatency summary (ms):")
+    groups: dict[str, list[float]] = {}
     for label, ms in tm.rows:
-        print(f"  {label:<28} {ms:8.1f}")
+        groups.setdefault(label.split(" #")[0], []).append(ms)
+    for label, xs in groups.items():
+        xs = sorted(xs)
+        print(f"  {label:<28} n {len(xs):3d}  min {xs[0]:7.1f}  p50 {xs[len(xs) // 2]:7.1f}  max {xs[-1]:7.1f}")
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true", help="stop before placing an order")
     ap.add_argument("--setup-approvals", action="store_true", help="send the trading approval transactions")
+    ap.add_argument("--cycles", type=int, default=1, help="place/read/cancel cycles to time")
     asyncio.run(main(ap.parse_args()))

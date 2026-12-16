@@ -5,7 +5,8 @@ Idea tested: when the Up probability of a 5m / 15m / 1h window crosses a thresho
 
 Data (public, read-only):
   * Gamma events `btc-updown-{5m,15m,1h}-{start_ts}`: outcome and Up token id;
-  * CLOB `prices-history` of the Up token (~1 point per minute);
+  * data-api v2 `prices-history` of the Up token (60 s buckets; the CLOB endpoint was retired
+    with NEX, Dec 2026, and now returns 410);
   * Binance USD-M BTCUSDT 1-minute klines.
 Entry is at the open of the first full minute after the signal (no look-ahead), exit at the
 open of the minute when the window ends. Fees: taker 5 bps per side, maker 2 bps per side.
@@ -29,7 +30,7 @@ from pathlib import Path
 import requests
 
 GAMMA = "https://gamma-api.polymarket.com/events"
-HIST = "https://clob.polymarket.com/prices-history"
+HIST = "https://data-api.polymarket.com/v2/prices-history"
 KLINES = "https://fapi.binance.com/fapi/v1/klines"
 WINDOWS = {"5m": 300, "15m": 900, "1h": 3600}
 THRESHOLDS = (0.6, 0.7, 0.8, 0.9)
@@ -55,9 +56,10 @@ def fetch_market(s, w: str, start: int):
             outcome = json.loads(m["outcomePrices"])
             up_won = float(outcome[0]) > 0.5
             tok = json.loads(m["clobTokenIds"])[0]
-            h = s.get(HIST, params={"market": tok, "startTs": start, "endTs": start + step, "fidelity": 1},
-                      timeout=20).json().get("history", [])
-            return {"w": w, "start": start, "up_won": up_won, "hist": [(x["t"], x["p"]) for x in h]}
+            h = s.get(HIST, params={"token_id": tok, "start": start, "end": start + step, "bucket_seconds": 60},
+                      timeout=20).json().get("data", [])
+            return {"w": w, "start": start, "up_won": up_won,
+                    "hist": [(x["timestamp"], x["price"]) for x in h]}
         except Exception:  # noqa: BLE001 - retry on network errors
             time.sleep(1 + a)
     return None

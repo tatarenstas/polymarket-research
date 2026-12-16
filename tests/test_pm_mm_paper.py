@@ -105,3 +105,48 @@ def test_reward_share_against_book():
     m = placed(PaperMaker("j", quote_shares=100), bk)
     share, add = m.sample_reward(bk, P)
     assert abs(share - 0.5) < 1e-9 and abs(add - 144 / 1440 * 0.5) < 1e-12
+
+
+def test_moving_target_does_not_delay_the_replacement():
+    bk = book([(0.49, 100)], [(0.51, 80)])
+    m = placed(PaperMaker("j", quote_shares=50, latency_s=1.0), bk)  # live at t = 1.0
+    # the ask side keeps moving every 0.4 s; the stale 0.51 ask must still be replaced at t = 2.0
+    for i, ba in enumerate((0.53, 0.54, 0.55)):
+        bk = book([(0.49, 100)], [(ba, 80)])
+        m.on_book(bk, P, 1.0 + 0.4 * i)
+        m.on_time(bk, 1.0 + 0.4 * i)
+    assert m.orders[ASK].price == 0.51  # not yet (t = 1.8)
+    m.on_time(bk, 2.0)
+    assert m.orders[ASK].price == 0.55  # latest target, on the first due time
+
+
+def test_crossed_book_fills_once_at_our_price():
+    bk = book([(0.49, 100)], [(0.51, 80)])
+    m = placed(PaperMaker("j", quote_shares=50), bk)
+    # someone posts a 30-share bid at 0.52 above our 0.51 ask: in reality it would have lifted us
+    bk.set_level(BID, 0.52, 30)
+    f = m.on_book(bk, P, 2.0)
+    assert f == [(ASK, 0.51, 30)] and m.no == 30
+    assert m.on_book(bk, P, 2.1) == []  # same crossing volume is not used twice
+    bk.set_level(BID, 0.52, 45)  # 15 more crossing shares
+    assert m.on_book(bk, P, 2.2) == [(ASK, 0.51, 15)] and m.no == 45
+    assert abs(m.cash + 0.49 * 45) < 1e-9
+
+
+def test_new_order_landing_on_a_crossed_book_fills():
+    bk = book([(0.49, 100)], [(0.51, 80)])
+    m = PaperMaker("j", quote_shares=50, latency_s=1.0)
+    m.on_book(bk, P, 0.0)
+    bk.set_level(ASK, 0.49, 20)  # asks drop to our pending bid price before it lands
+    f = m.on_time(bk, 1.0)
+    assert (BID, 0.49, 20) in f and m.yes == 20
+
+
+def test_pull_cancels_everything():
+    from pmresearch.pm_mm_paper import ASK, BID, Order, PaperMaker
+
+    mk = PaperMaker("t", 100)
+    mk.orders[BID] = Order(BID, 0.4, 100, 0, 0.0)
+    mk.pending[ASK] = (0.6, 1.0)
+    mk.pull()
+    assert mk.orders == {BID: None, ASK: None} and not mk.pending

@@ -21,3 +21,6 @@ data/
 env.txt
 *.env
 .env*
+
+# local operator notes (server address, live bot state); repo is public
+CONTEXT.md
